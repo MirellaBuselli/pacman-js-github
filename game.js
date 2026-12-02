@@ -9,7 +9,6 @@ const TILE = 40;
 const ROWS = 11;
 const COLS = 11;
 
-// Estado do jogo
 let score = 0;
 let level = 1;
 let lives = 3;
@@ -19,7 +18,6 @@ let gameOver = false;
 let mouthOpen = 0;
 let mouthDir = 0.08;
 
-// 1 = Parede, 0 = Ponto normal, 2 = Vazio, 3 = Super Pastilha
 const baseMap = [
   [1,1,1,1,1,1,1,1,1,1,1],
   [1,3,0,0,0,1,0,0,0,3,1],
@@ -36,6 +34,7 @@ const baseMap = [
 
 let map = [];
 
+// Usando velocidade = 2 (divisor exato de 40, nunca perde o alinhamento!)
 const pacman = {
   x: 5 * TILE,
   y: 7 * TILE,
@@ -43,13 +42,12 @@ const pacman = {
   dy: 0,
   nextDx: 0,
   nextDy: 0,
-  speed: 2.5,
+  speed: 2,
   angle: 0
 };
 
 let ghosts = [];
 
-// Sintetizador de som
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 function playBeep(freq, duration, type = "sine") {
   try {
@@ -80,11 +78,10 @@ function resetPositions() {
   pacman.nextDx = 0;
   pacman.nextDy = 0;
 
-  const ghostSpeed = 2 + (level - 1) * 0.2;
   ghosts = [
-    { x: 5 * TILE, y: 4 * TILE, dx: 0, dy: -1, color: "#FF0000", speed: ghostSpeed },
-    { x: 4 * TILE, y: 5 * TILE, dx: 1, dy: 0,  color: "#FFB8FF", speed: ghostSpeed },
-    { x: 6 * TILE, y: 5 * TILE, dx: -1, dy: 0, color: "#00FFFF", speed: ghostSpeed }
+    { x: 5 * TILE, y: 4 * TILE, dx: 0, dy: -1, color: "#FF0000", speed: 2 },
+    { x: 4 * TILE, y: 5 * TILE, dx: 1, dy: 0,  color: "#FFB8FF", speed: 2 },
+    { x: 6 * TILE, y: 5 * TILE, dx: -1, dy: 0, color: "#00FFFF", speed: 2 }
   ];
 }
 
@@ -97,7 +94,6 @@ function resetGame() {
   clearTimeout(powerTimer);
   updateHUD();
   initLevel();
-  // Remove o foco do botão Reiniciar para o teclado voltar ao jogo
   if (document.activeElement) document.activeElement.blur();
 }
 
@@ -107,13 +103,11 @@ function updateHUD() {
   livesEl.textContent = lives;
 }
 
-// Controles (bloqueia rolagem das setas e aceita inversão imediata)
 window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
     e.preventDefault();
   }
-
   if (key === "arrowup" || key === "w")    { pacman.nextDx = 0;  pacman.nextDy = -1; }
   if (key === "arrowdown" || key === "s")  { pacman.nextDx = 0;  pacman.nextDy = 1; }
   if (key === "arrowleft" || key === "a")  { pacman.nextDx = -1; pacman.nextDy = 0; }
@@ -125,64 +119,49 @@ function isWall(gridX, gridY) {
   return map[gridY][gridX] === 1;
 }
 
-// Margem ampliada para evitar que o personagem perca o ponto de curva
-function isNearCenter(val, tolerance = 6) {
-  const offset = val % TILE;
-  return offset <= tolerance || offset >= (TILE - tolerance);
-}
-
 function moveEntity(entity, isGhost = false) {
-  // Permite inverter a direção (180 graus) instantaneamente no meio do corredor
+  // Como speed = 2 e TILE = 40, o alinhamento exato (x % 40 === 0) sempre acontece!
+  const aligned = (entity.x % TILE === 0) && (entity.y % TILE === 0);
+
   if (!isGhost && (entity.nextDx !== 0 || entity.nextDy !== 0)) {
+    // Inversão de 180 graus imediata
     if (entity.nextDx === -entity.dx && entity.nextDy === -entity.dy) {
       entity.dx = entity.nextDx;
       entity.dy = entity.nextDy;
-    } else if (isNearCenter(entity.x) && isNearCenter(entity.y)) {
-      const gx = Math.round(entity.x / TILE);
-      const gy = Math.round(entity.y / TILE);
+    } else if (aligned) {
+      const gx = entity.x / TILE;
+      const gy = entity.y / TILE;
       if (!isWall(gx + entity.nextDx, gy + entity.nextDy)) {
-        entity.x = gx * TILE;
-        entity.y = gy * TILE;
         entity.dx = entity.nextDx;
         entity.dy = entity.nextDy;
       }
     }
   }
 
-  // Escolha de caminho dos Fantasmas
-  if (isGhost && isNearCenter(entity.x, 4) && isNearCenter(entity.y, 4)) {
-    const gx = Math.round(entity.x / TILE);
-    const gy = Math.round(entity.y / TILE);
-    entity.x = gx * TILE;
-    entity.y = gy * TILE;
+  if (aligned) {
+    const gx = entity.x / TILE;
+    const gy = entity.y / TILE;
 
-    const dirs = [
-      { dx: 1, dy: 0 }, { dx: -1, dy: 0 },
-      { dx: 0, dy: 1 }, { dx: 0, dy: -1 }
-    ];
-
-    let validDirs = dirs.filter(d =>
-      !isWall(gx + d.dx, gy + d.dy) && !(d.dx === -entity.dx && d.dy === -entity.dy)
-    );
-
-    if (validDirs.length === 0) {
-      validDirs = dirs.filter(d => !isWall(gx + d.dx, gy + d.dy));
+    if (isGhost) {
+      const dirs = [
+        { dx: 1, dy: 0 }, { dx: -1, dy: 0 },
+        { dx: 0, dy: 1 }, { dx: 0, dy: -1 }
+      ];
+      let validDirs = dirs.filter(d =>
+        !isWall(gx + d.dx, gy + d.dy) && !(d.dx === -entity.dx && d.dy === -entity.dy)
+      );
+      if (validDirs.length === 0) {
+        validDirs = dirs.filter(d => !isWall(gx + d.dx, gy + d.dy));
+      }
+      if (validDirs.length > 0) {
+        const choice = validDirs[Math.floor(Math.random() * validDirs.length)];
+        entity.dx = choice.dx;
+        entity.dy = choice.dy;
+      }
     }
 
-    if (validDirs.length > 0) {
-      const choice = validDirs[Math.floor(Math.random() * validDirs.length)];
-      entity.dx = choice.dx;
-      entity.dy = choice.dy;
-    }
-  }
-
-  // Colisão à frente
-  if (isNearCenter(entity.x, 4) && isNearCenter(entity.y, 4)) {
-    const gx = Math.round(entity.x / TILE);
-    const gy = Math.round(entity.y / TILE);
+    // Para se houver parede à frente
     if (isWall(gx + entity.dx, gy + entity.dy)) {
-      entity.x = gx * TILE;
-      entity.y = gy * TILE;
       if (!isGhost) {
         entity.dx = 0;
         entity.dy = 0;
@@ -340,7 +319,6 @@ function draw() {
   }
 }
 
-// Trava o passo lógico em 60 FPS independente da taxa do monitor
 let lastTime = 0;
 const step = 1000 / 60;
 
