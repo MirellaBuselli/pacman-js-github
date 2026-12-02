@@ -36,7 +36,6 @@ const baseMap = [
 
 let map = [];
 
-// Entidades (posições em pixels)
 const pacman = {
   x: 5 * TILE,
   y: 7 * TILE,
@@ -50,24 +49,25 @@ const pacman = {
 
 let ghosts = [];
 
-// Sintetizador de som simples (sem precisar de arquivos externos)
+// Sintetizador de som
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 function playBeep(freq, duration, type = "sine") {
-  if (audioCtx.state === "suspended") audioCtx.resume();
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  osc.type = type;
-  osc.frequency.value = freq;
-  gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
-  osc.connect(gain);
-  gain.connect(audioCtx.destination);
-  osc.start();
-  osc.stop(audioCtx.currentTime + duration);
+  try {
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch (e) {}
 }
 
 function initLevel() {
-  // Clona o mapa base
   map = baseMap.map(row => [...row]);
   resetPositions();
 }
@@ -97,6 +97,8 @@ function resetGame() {
   clearTimeout(powerTimer);
   updateHUD();
   initLevel();
+  // Remove o foco do botão Reiniciar para o teclado voltar ao jogo
+  if (document.activeElement) document.activeElement.blur();
 }
 
 function updateHUD() {
@@ -105,29 +107,37 @@ function updateHUD() {
   livesEl.textContent = lives;
 }
 
-// Controles
-document.addEventListener("keydown", (e) => {
+// Controles (bloqueia rolagem das setas e aceita inversão imediata)
+window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
+    e.preventDefault();
+  }
+
   if (key === "arrowup" || key === "w")    { pacman.nextDx = 0;  pacman.nextDy = -1; }
   if (key === "arrowdown" || key === "s")  { pacman.nextDx = 0;  pacman.nextDy = 1; }
   if (key === "arrowleft" || key === "a")  { pacman.nextDx = -1; pacman.nextDy = 0; }
   if (key === "arrowright" || key === "d") { pacman.nextDx = 1;  pacman.nextDy = 0; }
-});
+}, { passive: false });
 
 function isWall(gridX, gridY) {
   if (gridY < 0 || gridY >= ROWS || gridX < 0 || gridX >= COLS) return true;
   return map[gridY][gridX] === 1;
 }
 
-// Verifica se a entidade está alinhada com a grade para poder virar
-function isAligned(val) {
-  return Math.abs(val % TILE) < 3;
+// Margem ampliada para evitar que o personagem perca o ponto de curva
+function isNearCenter(val, tolerance = 6) {
+  const offset = val % TILE;
+  return offset <= tolerance || offset >= (TILE - tolerance);
 }
 
 function moveEntity(entity, isGhost = false) {
-  // Tenta aplicar a próxima direção desejada (para o Pac-Man)
+  // Permite inverter a direção (180 graus) instantaneamente no meio do corredor
   if (!isGhost && (entity.nextDx !== 0 || entity.nextDy !== 0)) {
-    if (isAligned(entity.x) && isAligned(entity.y)) {
+    if (entity.nextDx === -entity.dx && entity.nextDy === -entity.dy) {
+      entity.dx = entity.nextDx;
+      entity.dy = entity.nextDy;
+    } else if (isNearCenter(entity.x) && isNearCenter(entity.y)) {
       const gx = Math.round(entity.x / TILE);
       const gy = Math.round(entity.y / TILE);
       if (!isWall(gx + entity.nextDx, gy + entity.nextDy)) {
@@ -139,8 +149,8 @@ function moveEntity(entity, isGhost = false) {
     }
   }
 
-  // Lógica de escolha de caminho dos Fantasmas
-  if (isGhost && isAligned(entity.x) && isAligned(entity.y)) {
+  // Escolha de caminho dos Fantasmas
+  if (isGhost && isNearCenter(entity.x, 4) && isNearCenter(entity.y, 4)) {
     const gx = Math.round(entity.x / TILE);
     const gy = Math.round(entity.y / TILE);
     entity.x = gx * TILE;
@@ -151,8 +161,7 @@ function moveEntity(entity, isGhost = false) {
       { dx: 0, dy: 1 }, { dx: 0, dy: -1 }
     ];
 
-    // Filtra paredes e evita voltar 180 graus sem necessidade
-    let validDirs = dirs.filter(d => 
+    let validDirs = dirs.filter(d =>
       !isWall(gx + d.dx, gy + d.dy) && !(d.dx === -entity.dx && d.dy === -entity.dy)
     );
 
@@ -167,8 +176,8 @@ function moveEntity(entity, isGhost = false) {
     }
   }
 
-  // Verifica colisão à frente antes de andar
-  if (isAligned(entity.x) && isAligned(entity.y)) {
+  // Colisão à frente
+  if (isNearCenter(entity.x, 4) && isNearCenter(entity.y, 4)) {
     const gx = Math.round(entity.x / TILE);
     const gy = Math.round(entity.y / TILE);
     if (isWall(gx + entity.dx, gy + entity.dy)) {
@@ -192,7 +201,7 @@ function activatePowerMode() {
   clearTimeout(powerTimer);
   powerTimer = setTimeout(() => {
     powerMode = false;
-  }, 7000); // 7 segundos de poder
+  }, 7000);
 }
 
 function checkLevelComplete() {
@@ -209,33 +218,29 @@ function update() {
 
   moveEntity(pacman, false);
 
-  // Atualiza ângulo da boca do Pac-Man
   if (pacman.dx === 1) pacman.angle = 0;
   if (pacman.dx === -1) pacman.angle = Math.PI;
   if (pacman.dy === -1) pacman.angle = -Math.PI / 2;
   if (pacman.dy === 1) pacman.angle = Math.PI / 2;
 
-  // Animação da boca
   mouthOpen += mouthDir;
   if (mouthOpen > 0.25 || mouthOpen < 0) mouthDir = -mouthDir;
 
-  // Coleta de pontos
   const gx = Math.round(pacman.x / TILE);
   const gy = Math.round(pacman.y / TILE);
 
-  if (map[gy][gx] === 0) {
+  if (map[gy] && map[gy][gx] === 0) {
     map[gy][gx] = 2;
     score += 10;
     playBeep(300, 0.05);
     updateHUD();
-  } else if (map[gy][gx] === 3) {
+  } else if (map[gy] && map[gy][gx] === 3) {
     map[gy][gx] = 2;
     score += 50;
     activatePowerMode();
     updateHUD();
   }
 
-  // Checa vitória na fase
   if (checkLevelComplete()) {
     level++;
     playBeep(800, 0.4, "triangle");
@@ -244,21 +249,18 @@ function update() {
     return;
   }
 
-  // Move fantasmas e checa colisão
   ghosts.forEach(ghost => {
     moveEntity(ghost, true);
 
     const dist = Math.hypot(pacman.x - ghost.x, pacman.y - ghost.y);
     if (dist < TILE * 0.65) {
       if (powerMode) {
-        // Come o fantasma
         score += 200;
         playBeep(900, 0.2, "sawtooth");
         updateHUD();
         ghost.x = 5 * TILE;
         ghost.y = 5 * TILE;
       } else {
-        // Perde uma vida
         lives--;
         playBeep(150, 0.5, "sawtooth");
         updateHUD();
@@ -275,7 +277,6 @@ function update() {
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Desenha mapa
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
       const tile = map[r][c];
@@ -296,7 +297,6 @@ function draw() {
     }
   }
 
-  // Desenha Pac-Man
   ctx.save();
   ctx.translate(pacman.x + TILE / 2, pacman.y + TILE / 2);
   ctx.rotate(pacman.angle);
@@ -307,14 +307,12 @@ function draw() {
   ctx.fill();
   ctx.restore();
 
-  // Desenha Fantasmas
   ghosts.forEach(ghost => {
     ctx.fillStyle = powerMode ? "#2121FF" : ghost.color;
     const x = ghost.x + TILE / 2;
     const y = ghost.y + TILE / 2;
     const r = TILE / 2 - 4;
 
-    // Corpo arredondado
     ctx.beginPath();
     ctx.arc(x, y - 2, r, Math.PI, 0);
     ctx.lineTo(x + r, y + r);
@@ -322,7 +320,6 @@ function draw() {
     ctx.closePath();
     ctx.fill();
 
-    // Olhos
     ctx.fillStyle = "#FFF";
     ctx.beginPath();
     ctx.arc(x - 5, y - 4, 3.5, 0, Math.PI * 2);
@@ -330,7 +327,6 @@ function draw() {
     ctx.fill();
   });
 
-  // Tela de Game Over
   if (gameOver) {
     ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -344,13 +340,22 @@ function draw() {
   }
 }
 
-// Loop de 60 FPS usando requestAnimationFrame
-function gameLoop() {
-  update();
+// Trava o passo lógico em 60 FPS independente da taxa do monitor
+let lastTime = 0;
+const step = 1000 / 60;
+
+function gameLoop(timestamp) {
+  if (!lastTime) lastTime = timestamp;
+  const delta = timestamp - lastTime;
+
+  if (delta >= step) {
+    update();
+    lastTime = timestamp - (delta % step);
+  }
+
   draw();
   requestAnimationFrame(gameLoop);
 }
 
-// Inicializa o jogo
 initLevel();
-gameLoop();
+requestAnimationFrame(gameLoop);
